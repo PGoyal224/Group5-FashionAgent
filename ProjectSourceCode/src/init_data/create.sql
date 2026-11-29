@@ -96,3 +96,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS clothing_items_id_user_id_idx
 CREATE INDEX IF NOT EXISTS outfit_items_item_id_idx
     ON outfit_items(item_id);
 
+
+-- One row per AI request (e.g. photo suggestions), used to limit how many
+-- requests each user can make per day. See recordAiRequest in src/app.js.
+CREATE TABLE IF NOT EXISTS ai_requests (
+    request_id SERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    feature VARCHAR(30) NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- Helps count a user's requests in the last 24 hours
+CREATE INDEX IF NOT EXISTS ai_requests_user_id_created_at_idx
+    ON ai_requests(user_id, created_at);

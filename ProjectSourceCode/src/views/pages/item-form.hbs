@@ -25,6 +25,17 @@
                         <label for="image" class="form-label">{{#if item.has_image}}Replace Photo{{else}}Upload Photo{{/if}} <span class="text-muted">(optional)</span></label>
                         <input type="file" class="form-control" id="image" name="image" accept=".png,.jpg,.jpeg,.webp,.heic,.heif,image/png,image/jpeg,image/webp,image/heic,image/heif" aria-describedby="imageHelp">
                         <div id="imageHelp" class="form-text">PNG, JPEG, WebP, or HEIC (iPhone), up to 5 MB.</div>
+                        {{#if aiEnabled}}
+                            {{!-- AI suggestions: enabled once there's a photo (see the script below) --}}
+                            <div class="mt-3">
+                                <button type="button" class="btn btn-outline-primary btn-sm" id="suggestButton"
+                                        data-item-id="{{item.item_id}}"{{#unless item.has_image}} disabled{{/unless}}>
+                                    Suggest details from photo
+                                </button>
+                                <div class="form-text">Sends the photo to Google Gemini to suggest the category, type, colors, style, and details. Review them before saving.</div>
+                                <div id="suggestStatus" class="small mt-1" role="status" aria-live="polite"></div>
+                            </div>
+                        {{/if}}
                         {{#if item.has_image}}
                             <div class="form-check d-inline-block mt-2">
                                 <input class="form-check-input" type="checkbox" id="remove_photo" name="remove_photo">
@@ -220,6 +231,76 @@
     if (removePhoto) {
         removePhoto.addEventListener('change', () => {
             showPreview(removePhoto.checked ? null : savedPhoto);
+        });
+    }
+
+    // AI suggestions (only shown when AI is turned on): send the chosen photo, or the
+    // saved one when editing, and fill the form in with the answer for the user to review
+    const suggestButton = document.getElementById('suggestButton');
+    if (suggestButton) {
+        const imageInput = document.getElementById('image');
+        const suggestStatus = document.getElementById('suggestStatus');
+
+        const hasNewPhoto = () => imageInput.files.length > 0;
+        const canUseSavedPhoto = () => Boolean(suggestButton.dataset.itemId && savedPhoto) && !(removePhoto && removePhoto.checked);
+
+        const updateSuggestButton = () => {
+            suggestButton.disabled = !hasNewPhoto() && !canUseSavedPhoto();
+        };
+        imageInput.addEventListener('change', updateSuggestButton);
+        if (removePhoto) {
+            removePhoto.addEventListener('change', updateSuggestButton);
+        }
+
+        const showStatus = (text, isError) => {
+            suggestStatus.textContent = text;
+            suggestStatus.className = 'small mt-1 ' + (isError ? 'text-danger' : 'text-success');
+        };
+
+        // Fill the form in; details are only filled when the user hasn't typed any
+        const applySuggestions = (suggestions) => {
+            categorySelect.value = suggestions.category;
+            categorySelect.dispatchEvent(new Event('change')); // refresh the Type choices
+            typeSelect.value = suggestions.item_type;
+            document.querySelectorAll('input[name="colors"]').forEach(box => {
+                box.checked = suggestions.colors.includes(box.value);
+            });
+            document.getElementById('style').value = suggestions.style;
+            const details = document.getElementById('details');
+            if (!details.value.trim()) {
+                details.value = suggestions.details;
+            }
+        };
+
+        suggestButton.addEventListener('click', async () => {
+            const body = new FormData();
+            if (hasNewPhoto()) {
+                body.append('image', imageInput.files[0]);
+            } else {
+                body.append('item_id', suggestButton.dataset.itemId);
+            }
+
+            suggestButton.disabled = true;
+            showStatus('Getting suggestions...', false);
+            try {
+                const response = await fetch('/inventory/suggest-tags', { method: 'POST', body });
+                // a logged-out session is redirected to the login page instead of getting JSON
+                if (response.redirected) {
+                    showStatus('Please log in again to get suggestions.', true);
+                    return;
+                }
+                const result = await response.json();
+                if (!response.ok) {
+                    showStatus(result.error, true);
+                    return;
+                }
+                applySuggestions(result.suggestions);
+                showStatus('Suggestions filled in. Review them before saving.', false);
+            } catch (error) {
+                showStatus("Couldn't get suggestions right now. You can fill in the details yourself.", true);
+            } finally {
+                updateSuggestButton();
+            }
         });
     }
 </script>
