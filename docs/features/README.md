@@ -3,6 +3,7 @@
 - [Accounts](accounts.md): registration, login, logout, dashboard, and account details
 - [Clothing inventory](clothing-inventory.md): add, view, edit, and delete clothing
 - [Saved outfits](outfits.md): build and manage outfits from owned clothing
+- [AI photo suggestions](ai-suggestions.md): suggest clothing details from a photo with Gemini
 
 ## Run the website
 

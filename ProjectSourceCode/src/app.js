@@ -13,6 +13,7 @@ const validateRegistration = require('./validateRegistration');
 const multer = require('multer');
 const {
     validateClothingItem,
+    detectImageType,
     hasPhoto,
     parsePrice,
     toList,
@@ -20,6 +21,8 @@ const {
 } = require('./validateClothingItem');
 const { CATEGORIES, TYPES, COLORS, STYLES, optionLabel, generateItemName } = require('./clothingOptions');
 const preparePhoto = require('./preparePhoto');
+const { createAi } = require('./ai');
+const { suggestTags } = require('./ai/tagging');
 
 // *****************************************************
 // Section 2: Configure Handlebars
@@ -54,9 +57,15 @@ app.use(session({
     resave: false
 }));
 
-// Make the logged-in user (if any) available to every template as {{user}}
+// AI features (src/ai/index.js); turned off unless AI_PROVIDER and its key are set.
+// Kept on app.locals so tests can swap in a fake provider.
+app.locals.ai = createAi();
+
+// Make the logged-in user (if any) available to every template as {{user}},
+// and whether AI features are on as {{aiEnabled}}
 app.use((req, res, next) => {
     res.locals.user = req.session.user;
+    res.locals.aiEnabled = req.app.locals.ai.enabled;
     next();
 });
 
@@ -474,6 +483,103 @@ app.post('/inventory/add', auth, async (req, res) => {
         console.log(error);
         showError(values.fields, 500, 'Something went wrong, please try again');
     }
+});
+
+// How many AI requests each user may make in 24 hours, across all AI features.
+// Protects the team's free Gemini quota; set AI_DAILY_LIMIT in .env to change it.
+const aiDailyLimit = () => Number(process.env.AI_DAILY_LIMIT) || 20;
+
+// Record an AI request by userId for feature (e.g. 'tagging'), or return false
+// without recording it if they've reached the daily limit.
+// Call this before every AI request.
+const recordAiRequest = (userId, feature) => db.tx(async t => {
+    const used = await t.one(
+        `SELECT COUNT(*)::int AS count FROM ai_requests
+         WHERE user_id = $1 AND created_at > NOW() - INTERVAL '24 hours'`,
+        [userId],
+        row => row.count
+    );
+    if (used >= aiDailyLimit()) {
+        return false;
+    }
+    await t.none('INSERT INTO ai_requests (user_id, feature) VALUES ($1, $2)', [userId, feature]);
+    return true;
+});
+
+// Suggest item details from a photo with AI (requires login and AI turned on).
+// Uses the uploaded photo, or, when editing without choosing a new photo, the saved
+// photo of item_id. Responds with JSON for the item form to fill in; nothing is saved.
+app.post('/inventory/suggest-tags', auth, (req, res) => {
+    const ai = req.app.locals.ai;
+    const fail = (status, error) => res.status(status).json({ error });
+
+    if (!ai.enabled) {
+        return fail(503, 'Photo suggestions are turned off.');
+    }
+
+    upload.single('image')(req, res, async (uploadError) => {
+        if (uploadError) {
+            if (uploadError.code === 'LIMIT_FILE_SIZE') {
+                return fail(400, 'Photo must be 5 MB or smaller.');
+            }
+            console.log(uploadError);
+            return fail(400, 'Could not read the upload, please try again.');
+        }
+
+        const userId = req.session.user.user_id;
+        let photo = null;
+
+        try {
+            if (hasPhoto(req.file)) {
+                if (!detectImageType(req.file.buffer)) {
+                    return fail(400, 'Photo must be a PNG, JPEG, WebP, or HEIC file.');
+                }
+            } else {
+                // the saved photo, only if the item belongs to this user
+                const itemId = parseItemId((req.body || {}).item_id);
+                const saved = itemId && await db.oneOrNone(
+                    `SELECT image_data, image_type FROM clothing_items
+                     WHERE item_id = $1 AND user_id = $2 AND image_data IS NOT NULL`,
+                    [itemId, userId]
+                );
+                if (!saved) {
+                    return fail(400, 'Choose a photo first.');
+                }
+                photo = { data: saved.image_data, type: saved.image_type };
+            }
+
+            if (!await recordAiRequest(userId, 'tagging')) {
+                return fail(429, `You've used all ${aiDailyLimit()} AI suggestions for today. Try again tomorrow.`);
+            }
+        } catch (error) {
+            console.log(error);
+            return fail(500, 'Something went wrong, please try again');
+        }
+
+        try {
+            // e.g. convert iPhone HEIC to JPEG, the same as when saving
+            if (!photo) {
+                photo = await preparePhoto(req.file.buffer);
+            }
+
+            const suggestions = await suggestTags(ai, photo);
+            if (!suggestions) {
+                return fail(422, "That photo doesn't look like a clothing item. You can fill in the details yourself.");
+            }
+            res.json({ suggestions });
+        } catch (error) {
+            console.log(error);
+            // the provider's own rate limit, e.g. the free Gemini quota for the day
+            if (error.status === 429) {
+                return fail(503, 'The free AI quota is used up for now. Try again later, or fill in the details yourself.');
+            }
+            // the provider is overloaded, which is usually brief
+            if (error.status === 503) {
+                return fail(503, 'The AI service is busy right now. Try again in a minute, or fill in the details yourself.');
+            }
+            fail(502, "Couldn't get suggestions right now. You can fill in the details yourself.");
+        }
+    });
 });
 
 // Edit clothing item form, filled in with the saved item (requires login).

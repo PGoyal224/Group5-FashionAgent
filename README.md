@@ -68,6 +68,10 @@ Docker Desktop must be running before starting the containers.
    In `.env`, replace the example database password and session secret
    with your own values. Keep this file private and do not commit it.
 
+   AI photo suggestions are optional. To turn them on, add a free Gemini
+   key as described in [AI photo suggestions](docs/features/ai-suggestions.md#set-up);
+   without one, the app runs with AI features hidden.
+
 3. Install the dependencies:
 
    ```sh
