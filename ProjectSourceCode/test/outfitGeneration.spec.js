@@ -144,9 +144,38 @@ describe('Outfit Generation', function () {
             expect(() => validateOutfits({}, wardrobe)).to.throw();
         });
 
+        // keeps one result when the same clothes have different names or order
+        it('should remove repeated combinations without leaving null entries', function () {
+            const result = validateOutfits({
+                outfits: [
+                    validResponse.outfits[0],
+                    { ...validResponse.outfits[0], name: 'Another name', item_ids: [25, 12, 18] },
+                    { ...validResponse.outfits[0], item_ids: [12, 18] }
+                ]
+            }, wardrobe);
+
+            expect(result).to.have.length(2);
+            expect(result.map(outfit => outfit.item_ids)).to.deep.equal([
+                [12, 18, 25], [12, 18]
+            ]);
+        });
+
+        // a small wardrobe can return one outfit even if the model repeats it
+        it('should return one usable outfit for repeated two-item combinations', function () {
+            const outfit = { ...validResponse.outfits[0], item_ids: [12, 18] };
+            const result = validateOutfits({ outfits: [outfit, outfit, outfit] }, wardrobe.slice(0, 2));
+
+            expect(result).to.deep.equal([outfit]);
+        });
+
         it('should limit recommendations to three outfits', function () {
             const response = {
-                outfits: Array(4).fill(validResponse.outfits[0])
+                outfits: [
+                    { ...validResponse.outfits[0], item_ids: [12, 18] },
+                    { ...validResponse.outfits[0], item_ids: [12, 25] },
+                    { ...validResponse.outfits[0], item_ids: [18, 25] },
+                    validResponse.outfits[0]
+                ]
             };
 
             const result = validateOutfits(response, wardrobe);
@@ -154,6 +183,23 @@ describe('Outfit Generation', function () {
             expect(result).to.have.length(3);
         });
 
+    });
+
+    // checks the rendered page so the layout and page cannot both load the script
+    it('should load the outfit generator script only once', async function () {
+        const path = require('path');
+        const handlebars = require('express-handlebars').create({
+            extname: 'hbs',
+            layoutsDir: path.join(__dirname, '../src/views/layouts'),
+            partialsDir: path.join(__dirname, '../src/views/partials')
+        });
+        const html = await handlebars.renderView(
+            path.join(__dirname, '../src/views/pages/outfits.hbs'),
+            { layout: 'main', aiEnabled: true, outfits: [] }
+        );
+
+        expect(html.match(/<script\b[^>]*src=["']\/resources\/js\/outfitGenerationUI\.js["'][^>]*>/g) || [])
+            .to.have.length(1);
     });
 
     describe('generateOutfits()', function () {

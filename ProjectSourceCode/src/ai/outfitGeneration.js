@@ -168,7 +168,7 @@ function validateOutfits(raw, wardrobe) {
             description: outfit.description.trim().slice(0, 500),
             item_ids: ids
         };
-    });
+    }).filter(outfit => outfit !== null);
 }
 
 // Generate outfits from a user's prompt and wardrobe.
