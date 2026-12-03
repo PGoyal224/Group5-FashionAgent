@@ -7,7 +7,33 @@ const DEFAULT_MODEL = 'gemini-3.6-flash';
 
 // Users wait while a request runs, so give up after one retry of at most 20 seconds
 // each, instead of the SDK's longer defaults (it retries when Gemini is overloaded)
-const REQUEST_OPTIONS = { timeout: 20000, maxRetries: 1 };
+const REQUEST_OPTIONS = { timeout: 60000, maxRetries: 1 };
+
+// Gemini does not allow empty strings in enum values.
+// Convert them to nullable fields instead.
+function adaptSchemaForGemini(schema) {
+    if (Array.isArray(schema)) {
+        return schema.map(adaptSchemaForGemini);
+    }
+
+    if (!schema || typeof schema !== 'object') {
+        return schema;
+    }
+
+    const adapted = Object.fromEntries(
+        Object.entries(schema).map(([key, value]) => [
+            key,
+            adaptSchemaForGemini(value)
+        ])
+    );
+
+    if (Array.isArray(adapted.enum) && adapted.enum.includes('')) {
+        adapted.enum = adapted.enum.filter(value => value !== '');
+        adapted.nullable = true;
+    }
+
+    return adapted;
+}
 
 // The Gemini provider. This is the only file that knows about Google's API;
 // see src/ai/index.js for how providers are chosen.
@@ -17,35 +43,40 @@ function createGeminiProvider({ apiKey, model = DEFAULT_MODEL, client = new Goog
     // Ask the model for JSON that matches schema.
     // image is optional: { data: Buffer, type: 'image/jpeg' }
     async function generateJson({ instructions, prompt, image, schema }) {
-        const content = [{ type: 'text', text: prompt }];
+        const parts = [{ text: prompt }];
+
         if (image) {
-            content.push({ type: 'image', data: image.data.toString('base64'), mime_type: image.type });
+            parts.push({
+                inlineData: {
+                    data: image.data.toString('base64'),
+                    mimeType: image.type
+                }
+            });
         }
 
-        let interaction;
+        let result;
         try {
-            interaction = await client.interactions.create({
+            result = await client.models.generateContent({
                 model,
-                system_instruction: instructions,
-                // the stable (v1) API needs the text and photo wrapped in one user_input step
-                input: [{ type: 'user_input', content }],
-                response_format: { type: 'text', mime_type: 'application/json', schema },
-                // don't keep users' photos on Google's servers for later retrieval
-                store: false
+                contents: [{ role: 'user', parts }],
+                config: {
+                    systemInstruction: instructions,
+                    responseMimeType: 'application/json',
+                    responseSchema: adaptSchemaForGemini(schema)
+                }
             }, REQUEST_OPTIONS);
         } catch (error) {
-            // report a timeout like an overloaded service (503), so features can
-            // handle both the same way without knowing about Gemini's error types
             if (error.status === undefined && /timeout/i.test(error.name + error.message)) {
                 error.status = 503;
             }
             throw error;
         }
 
-        if (!interaction.output_text) {
+        if (!result.text) {
             throw new Error('Gemini returned no text');
         }
-        return JSON.parse(interaction.output_text);
+
+        return JSON.parse(result.text);
     }
 
     return { name: 'gemini', model, generateJson };

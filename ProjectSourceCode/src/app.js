@@ -23,7 +23,7 @@ const { CATEGORIES, TYPES, COLORS, STYLES, optionLabel, generateItemName } = req
 const preparePhoto = require('./preparePhoto');
 const { createAi } = require('./ai');
 const { suggestTags } = require('./ai/tagging');
-
+const { generateOutfits, validatePrompt } = require('./ai/outfitGeneration');
 // *****************************************************
 // Section 2: Configure Handlebars
 // *****************************************************
@@ -47,6 +47,7 @@ app.set('views', path.join(__dirname, 'views'));
 app.use('/resources', express.static(path.join(__dirname, 'resources')));
 
 // Allow Express to read the username and password through req.body
+app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Sessions: keeps track of the logged-in user between requests.
@@ -505,6 +506,91 @@ const recordAiRequest = (userId, feature) => db.tx(async t => {
     await t.none('INSERT INTO ai_requests (user_id, feature) VALUES ($1, $2)', [userId, feature]);
     return true;
 });
+
+
+// Generate outfit recommendations from the user's wardrobe.
+// Returns recommendations as JSON; does not save any outfits.
+app.post('/outfits/generate', auth, async (req, res) => {
+    const ai = req.app.locals.ai;
+    const fail = (status, error) => res.status(status).json({ error });
+
+    if (!ai.enabled) {
+        return fail(503, 'AI outfit generation is currently unavailable.');
+    }
+
+    const userId = req.session.user.user_id;
+    let prompt;
+    let wardrobe;
+
+    // Validate the prompt and retrieve only this user's clothing items.
+    try {
+        prompt = validatePrompt((req.body || {}).prompt);
+
+        wardrobe = await db.any(
+            `SELECT ci.item_id, ci.name, ci.category, ci.item_type,
+                    ci.style, ci.details,
+                    ARRAY(
+                        SELECT color
+                        FROM clothing_item_colors cc
+                        WHERE cc.item_id = ci.item_id
+                    ) AS colors
+             FROM clothing_items ci
+             WHERE ci.user_id = $1
+             ORDER BY ci.created_at DESC, ci.item_id DESC`,
+            [userId]
+        );
+
+        if (wardrobe.length === 0) {
+            return fail(400, 'Your wardrobe is empty. Add clothing items first.');
+        }
+    } catch (error) {
+        if (
+            error.message === 'Please enter an outfit description.' ||
+            error.message.startsWith('Your prompt must be')
+        ) {
+            return fail(400, error.message);
+        }
+
+        console.log(error);
+        return fail(500, 'Something went wrong, please try again.');
+    }
+
+    // Check the shared daily AI request limit.
+    try {
+        if (!await recordAiRequest(userId, 'outfit_generation')) {
+            return fail(
+                429,
+                `You've used all ${aiDailyLimit()} AI suggestions for today. Try again tomorrow.`
+            );
+        }
+    } catch (error) {
+        console.log(error);
+        return fail(500, 'Something went wrong, please try again.');
+    }
+
+    // Generate and return recommendations. Nothing is saved to the database.
+    try {
+        const outfits = await generateOutfits(ai, prompt, wardrobe);
+        return res.json({ outfits });
+    } catch (error) {
+        console.log(error);
+
+        if (error.status === 429) {
+            return fail(503, 'The free AI quota is used up for now. Try again later.');
+        }
+
+        if (error.status === 503) {
+            return fail(503, 'The AI service is busy right now. Try again in a minute.');
+        }
+
+        if (error.message === 'No suitable outfits could be generated.') {
+            return fail(422, error.message);
+        }
+
+        return fail(502, "Couldn't generate outfits right now. Please try again.");
+    }
+});
+
 
 // Suggest item details from a photo with AI (requires login and AI turned on).
 // Uses the uploaded photo, or, when editing without choosing a new photo, the saved

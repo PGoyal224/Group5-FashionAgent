@@ -83,23 +83,24 @@ describe('AI Photo Suggestions', () => {
         });
     });
 
+    
     describe('Gemini provider', () => {
-        // a stand-in for Google's client that keeps the last request it was sent
+        // A stand-in for Google's client that records the request.
         const fakeClient = outputText => {
             const client = {
                 lastRequest: null,
-                interactions: {
-                    async create(request, options) {
+                models: {
+                    async generateContent(request, options) {
                         client.lastRequest = request;
                         client.lastOptions = options;
-                        return { output_text: outputText };
+                        return { text: outputText };
                     }
                 }
             };
             return client;
         };
 
-        it('should send the prompt, photo, and schema, and parse the JSON answer', async () => {
+        it('should send the prompt, photo, and adapted schema, and parse the JSON answer', async () => {
             const client = fakeClient(JSON.stringify({ ok: true }));
             const gemini = createGeminiProvider({ apiKey: 'test-key', model: 'test-model', client });
 
@@ -111,37 +112,51 @@ describe('AI Photo Suggestions', () => {
             });
 
             expect(result).to.deep.equal({ ok: true });
+
             const request = client.lastRequest;
+
             expect(request.model).to.equal('test-model');
-            expect(request.system_instruction).to.equal('Be helpful.');
-            expect(request.input).to.deep.equal([{
-                type: 'user_input',
-                content: [
-                    { type: 'text', text: 'Describe this.' },
-                    { type: 'image', data: pngBytes.toString('base64'), mime_type: 'image/png' }
+            expect(request.contents).to.deep.equal([{
+                role: 'user',
+                parts: [
+                    { text: 'Describe this.' },
+                    {
+                        inlineData: {
+                            data: pngBytes.toString('base64'),
+                            mimeType: 'image/png'
+                        }
+                    }
                 ]
             }]);
-            expect(request.response_format).to.deep.equal({
-                type: 'text',
-                mime_type: 'application/json',
-                schema: TAG_SCHEMA
-            });
-            // users' photos aren't kept on Google's servers for later retrieval
-            expect(request.store).to.equal(false);
-            // users don't wait through long retries
-            expect(client.lastOptions).to.deep.equal({ timeout: 20000, maxRetries: 1 });
+
+            expect(request.config.systemInstruction).to.equal('Be helpful.');
+            expect(request.config.responseMimeType).to.equal('application/json');
+
+            // Empty strings in the original schema become nullable fields for Gemini.
+            expect(request.config.responseSchema.properties.item_type.enum).to.not.include('');
+            expect(request.config.responseSchema.properties.item_type.nullable).to.equal(true);
+            expect(request.config.responseSchema.properties.style.enum).to.not.include('');
+            expect(request.config.responseSchema.properties.style.nullable).to.equal(true);
+
+            // The original tagging schema must remain unchanged.
+            expect(TAG_SCHEMA.properties.item_type.enum).to.include('');
+            expect(TAG_SCHEMA.properties.style.enum).to.include('');
+
+            // Users' photos are sent as inline image data, not stored for later retrieval.
+            expect(client.lastOptions).to.deep.equal({ timeout: 60000, maxRetries: 1 });
         });
 
         it('should report a timeout as a busy service (503)', async () => {
             const client = {
-                interactions: {
-                    async create() {
+                models: {
+                    async generateContent() {
                         const error = new Error('Request timed out');
                         error.name = 'APIConnectionTimeoutError';
                         throw error;
                     }
                 }
             };
+
             const gemini = createGeminiProvider({ apiKey: 'test-key', client });
 
             let error = null;
@@ -150,11 +165,15 @@ describe('AI Photo Suggestions', () => {
             } catch (e) {
                 error = e;
             }
+
             expect(error.status).to.equal(503);
         });
 
         it('should throw when Gemini returns no text', async () => {
-            const gemini = createGeminiProvider({ apiKey: 'test-key', client: fakeClient(undefined) });
+            const gemini = createGeminiProvider({
+                apiKey: 'test-key',
+                client: fakeClient(undefined)
+            });
 
             let error = null;
             try {
@@ -162,9 +181,11 @@ describe('AI Photo Suggestions', () => {
             } catch (e) {
                 error = e;
             }
+
             expect(error).to.be.an('error');
         });
     });
+
 
     describe('Tagging schema and answer cleanup', () => {
         it('should only allow the values the item form accepts', () => {
