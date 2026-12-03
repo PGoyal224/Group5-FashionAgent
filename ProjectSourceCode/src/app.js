@@ -839,8 +839,25 @@ app.get('/outfits', auth, async (req, res) => {
 
 app.get('/outfits/new', auth, async (req, res) => {
     try {
+        const requestedIds = Array.isArray(req.query.item_ids)
+            ? req.query.item_ids
+            : req.query.item_ids
+                ? [req.query.item_ids]
+                : [];
+
+        const selectedIds = requestedIds
+            .map(parseOutfitId)
+            .filter(Boolean);
+
+        const fields = {
+            name: typeof req.query.name === 'string' ? req.query.name.slice(0, 100) : '',
+            description: typeof req.query.description === 'string'
+                ? req.query.description.slice(0, 2000)
+                : ''
+        };
+
         res.render('pages/outfit-form', {
-            ...(await outfitFormView(req.session.user.user_id)),
+            ...(await outfitFormView(req.session.user.user_id, fields, selectedIds)),
             pageTitle: 'Build an Outfit',
             formAction: '/outfits',
             submitLabel: 'Save Outfit',
@@ -858,7 +875,7 @@ app.get('/outfits/new', auth, async (req, res) => {
             error: true
         });
     }
-});
+}); 
 
 app.post('/outfits', auth, async (req, res) => {
     const fields = req.body || {};
