@@ -37,10 +37,12 @@ settings.
 
 Optional settings:
 
-- `GEMINI_MODEL`: any model with a free tier (default `gemini-3.6-flash`).
-  Compare daily limits at https://aistudio.google.com/rate-limit. Models
-  without a free tier (marked Paid in AI Studio) won't work on a free key.
-  New models can be overloaded; if suggestions often say "busy", try another.
+- `GEMINI_MODEL`: free-tier models to try, as one name or a comma-separated
+  list (default `gemini-3.5-flash-lite,gemini-3.6-flash,gemini-3.1-flash-lite`).
+  Free models are often briefly overloaded; when one is busy or out of free
+  quota, the next one is tried. Compare daily limits at
+  https://aistudio.google.com/rate-limit. Models marked Paid in AI Studio
+  won't work on a free key.
 - `AI_DAILY_LIMIT`: AI requests each user may make per 24 hours, across all
   AI features (default 20).
 

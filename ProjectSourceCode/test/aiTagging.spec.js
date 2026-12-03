@@ -68,18 +68,20 @@ describe('AI Photo Suggestions', () => {
             expect(createAi({ AI_PROVIDER: 'gemini' }).enabled).to.equal(false);
         });
 
-        it('should use Gemini with its default model when a key is set', () => {
+        it('should use Gemini with its default models when a key is set', () => {
             const ai = createAi({ AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'test-key' });
 
             expect(ai.enabled).to.equal(true);
             expect(ai.provider).to.equal('gemini');
-            expect(ai.model).to.equal('gemini-3.6-flash');
+            expect(ai.models).to.deep.equal(['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite']);
         });
 
-        it('should use GEMINI_MODEL when it is set', () => {
-            const ai = createAi({ AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'test-key', GEMINI_MODEL: 'gemini-4-hydrogen' });
+        it('should use the model or comma-separated models in GEMINI_MODEL', () => {
+            const one = createAi({ AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'test-key', GEMINI_MODEL: 'gemini-4-hydrogen' });
+            const list = createAi({ AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'test-key', GEMINI_MODEL: ' gemini-3.6-flash, gemini-4-hydrogen ,' });
 
-            expect(ai.model).to.equal('gemini-4-hydrogen');
+            expect(one.models).to.deep.equal(['gemini-4-hydrogen']);
+            expect(list.models).to.deep.equal(['gemini-3.6-flash', 'gemini-4-hydrogen']);
         });
     });
 
@@ -101,7 +103,7 @@ describe('AI Photo Suggestions', () => {
 
         it('should send the prompt, photo, and schema, and parse the JSON answer', async () => {
             const client = fakeClient(JSON.stringify({ ok: true }));
-            const gemini = createGeminiProvider({ apiKey: 'test-key', model: 'test-model', client });
+            const gemini = createGeminiProvider({ apiKey: 'test-key', models: ['test-model'], client });
 
             const result = await gemini.generateJson({
                 instructions: 'Be helpful.',
@@ -128,8 +130,76 @@ describe('AI Photo Suggestions', () => {
             });
             // users' photos aren't kept on Google's servers for later retrieval
             expect(request.store).to.equal(false);
-            // users don't wait through long retries
-            expect(client.lastOptions).to.deep.equal({ timeout: 20000, maxRetries: 1 });
+            // users don't wait through retries; a busy model moves on to the next one
+            expect(client.lastOptions).to.deep.equal({ timeout: 20000, maxRetries: 0 });
+        });
+
+        // a stand-in for Google's client where each model gives its own result:
+        // an object to answer with, or an error status to fail with
+        const clientWithResults = results => {
+            const client = {
+                modelsAsked: [],
+                interactions: {
+                    async create(request) {
+                        client.modelsAsked.push(request.model);
+                        const result = results[request.model];
+                        if (typeof result === 'number') {
+                            const error = new Error(`status ${result}`);
+                            error.status = result;
+                            throw error;
+                        }
+                        return { output_text: JSON.stringify(result) };
+                    }
+                }
+            };
+            return client;
+        };
+
+        it('should move on to the next model when one is busy or out of free quota', async () => {
+            const client = clientWithResults({ first: 503, second: 429, third: { ok: 'third' } });
+            const gemini = createGeminiProvider({ apiKey: 'test-key', models: ['first', 'second', 'third'], client });
+
+            const result = await gemini.generateJson({ prompt: 'Describe this.', schema: {} });
+
+            expect(result).to.deep.equal({ ok: 'third' });
+            expect(client.modelsAsked).to.deep.equal(['first', 'second', 'third']);
+        });
+
+        it('should stop at the first model that answers', async () => {
+            const client = clientWithResults({ first: { ok: 'first' }, second: { ok: 'second' } });
+            const gemini = createGeminiProvider({ apiKey: 'test-key', models: ['first', 'second'], client });
+
+            await gemini.generateJson({ prompt: 'Describe this.', schema: {} });
+
+            expect(client.modelsAsked).to.deep.equal(['first']);
+        });
+
+        it('should not try other models for other errors, like a bad key', async () => {
+            const client = clientWithResults({ first: 400, second: { ok: 'second' } });
+            const gemini = createGeminiProvider({ apiKey: 'test-key', models: ['first', 'second'], client });
+
+            let error = null;
+            try {
+                await gemini.generateJson({ prompt: 'Describe this.', schema: {} });
+            } catch (e) {
+                error = e;
+            }
+            expect(error.status).to.equal(400);
+            expect(client.modelsAsked).to.deep.equal(['first']);
+        });
+
+        it('should report busy when every model is busy', async () => {
+            const client = clientWithResults({ first: 503, second: 503 });
+            const gemini = createGeminiProvider({ apiKey: 'test-key', models: ['first', 'second'], client });
+
+            let error = null;
+            try {
+                await gemini.generateJson({ prompt: 'Describe this.', schema: {} });
+            } catch (e) {
+                error = e;
+            }
+            expect(error.status).to.equal(503);
+            expect(client.modelsAsked).to.deep.equal(['first', 'second']);
         });
 
         it('should report a timeout as a busy service (503)', async () => {
@@ -142,7 +212,7 @@ describe('AI Photo Suggestions', () => {
                     }
                 }
             };
-            const gemini = createGeminiProvider({ apiKey: 'test-key', client });
+            const gemini = createGeminiProvider({ apiKey: 'test-key', models: ['only-model'], client });
 
             let error = null;
             try {
