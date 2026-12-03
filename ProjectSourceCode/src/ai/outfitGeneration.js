@@ -57,8 +57,10 @@ Follow these rules:
 8. Accessories and outerwear are optional.
 9. Generate up to 3 distinct outfit recommendations.
 10. Each outfit must contain at least 2 distinct items.
-11. Return the exact database IDs of the selected items.
-12. Explain briefly why each combination works.
+11. Never recommend the same combination of clothing items more than once.
+12. Different combinations must contain different sets of item IDs, regardless of their order.
+13. Return the exact database IDs of the selected items.
+14. Explain briefly why each combination works.
 
 If the user's request cannot be satisfied with their
 available wardrobe, do not invent missing items.
@@ -123,6 +125,7 @@ function validateOutfits(raw, wardrobe) {
     );
 
     const outfits = raw.outfits.slice(0, MAX_OUTFITS);
+    const seenCombinations = new Set();
 
     return outfits.map(outfit => {
         if (
@@ -149,6 +152,16 @@ function validateOutfits(raw, wardrobe) {
                 'Gemini selected invalid clothing items. Please try again.'
             );
         }
+
+        // Treat combinations as identical even if the item order differs.
+        const combinationKey = [...ids].sort((a, b) => a - b).join(',');
+
+        if (seenCombinations.has(combinationKey)) {
+            return null;
+        }
+
+        seenCombinations.add(combinationKey);
+
 
         return {
             name: outfit.name.trim().slice(0, 100),

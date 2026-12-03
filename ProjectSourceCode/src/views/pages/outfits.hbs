@@ -1,36 +1,20 @@
 <main class="container py-4">
-    {{#if aiEnabled}}
-        <section class="card bg-light mb-4">
-            <div class="card-body">
-                <h2 class="h3">AI Outfit Generator</h2>
-                <p class="text-muted">
-                    Describe what you're looking for, and AI will suggest outfits using clothes from your inventory.
-                </p>
 
-                <div class="mb-3">
-                    <label for="outfitPrompt" class="form-label">What kind of outfit do you want?</label>
-                    <textarea
-                        id="outfitPrompt"
-                        class="form-control"
-                        rows="3"
-                        maxlength="500"
-                        placeholder="e.g. Create a casual outfit for a sunny day."
-                    ></textarea>
-                </div>
-
-                <button type="button" class="btn btn-primary" id="generateOutfitsButton">
-                    Generate Outfits
-                </button>
-
-                <div id="outfitGenerationStatus" class="mt-3" role="status" aria-live="polite"></div>
-                <div id="generatedOutfits" class="row row-cols-1 row-cols-md-2 row-cols-lg-3 g-3 mt-2"></div>
-            </div>
-        </section>
-    {{/if}}
     <h1 class="text-center display-4">Saved Outfits</h1>
 
-    <div class="text-center my-3">
+    <div class="text-center my-3 d-flex justify-content-center gap-2">
         <a href="/outfits/new" class="btn btn-primary">+ Build Outfit</a>
+
+        {{#if aiEnabled}}
+            <button
+                type="button"
+                class="btn btn-outline-primary"
+                data-bs-toggle="modal"
+                data-bs-target="#generateOutfitModal"
+            >
+                <i class="bi bi-stars"></i> Generate Outfit
+            </button>
+        {{/if}}
     </div>
 
     {{> message}}
@@ -72,4 +56,74 @@
             </section>
         {{/unless}}
     {{/if}}
+    {{#if aiEnabled}}
+        <div
+            class="modal fade"
+            id="generateOutfitModal"
+            tabindex="-1"
+            aria-labelledby="generateOutfitModalLabel"
+            aria-hidden="true"
+        >
+            <div class="modal-dialog modal-dialog-centered modal-lg">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title" id="generateOutfitModalLabel">
+                            <i class="bi bi-stars"></i> Generate an Outfit
+                        </h5>
+                        <button
+                            type="button"
+                            class="btn-close"
+                            data-bs-dismiss="modal"
+                            aria-label="Close"
+                        ></button>
+                    </div>
+
+                    <div class="modal-body">
+                        <p class="text-muted">
+                            Describe the outfit you're looking for, and AI will suggest combinations using clothes from your inventory.
+                        </p>
+
+                        <div class="mb-3">
+                            <label for="outfitPrompt" class="form-label">
+                                What kind of outfit do you want?
+                            </label>
+                            <textarea
+                                id="outfitPrompt"
+                                class="form-control"
+                                rows="3"
+                                maxlength="500"
+                                placeholder="e.g. Create a casual outfit for a sunny day."
+                            ></textarea>
+                        </div>
+
+                        <div id="outfitGenerationStatus" class="mb-3" role="status" aria-live="polite"></div>
+
+                        <div
+                            id="generatedOutfits"
+                            class="row row-cols-1 row-cols-md-2 g-3"
+                        ></div>
+                    </div>
+
+                    <div class="modal-footer">
+                        <button
+                            type="button"
+                            class="btn btn-secondary"
+                            data-bs-dismiss="modal"
+                        >
+                            Close
+                        </button>
+                        <button
+                            type="button"
+                            class="btn btn-primary"
+                            id="generateOutfitsButton"
+                        >
+                            Generate
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    {{/if}}
+
+    <script src="/resources/js/outfitGenerationUI.js"></script>
 </main>
