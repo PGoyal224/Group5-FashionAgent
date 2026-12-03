@@ -23,6 +23,7 @@ const { CATEGORIES, TYPES, COLORS, STYLES, optionLabel, generateItemName } = req
 const preparePhoto = require('./preparePhoto');
 const { createAi } = require('./ai');
 const { suggestTags } = require('./ai/tagging');
+const { generateOutfits } = require('./ai/outfitGeneration');
 
 // *****************************************************
 // Section 2: Configure Handlebars
@@ -48,6 +49,7 @@ app.use('/resources', express.static(path.join(__dirname, 'resources')));
 
 // Allow Express to read the username and password through req.body
 app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
 
 // Sessions: keeps track of the logged-in user between requests.
 // SESSION_SECRET comes from the .env file (see .env.example).
@@ -837,10 +839,110 @@ app.get('/outfits', auth, async (req, res) => {
     }
 });
 
+app.post('/outfits/generate', auth, async (req, res) => {
+    const ai = req.app.locals.ai;
+
+    if (!ai.enabled) {
+        return res.status(503).json({
+            error: 'AI outfit generation is currently unavailable.'
+        });
+    }
+
+    try {
+        const prompt = req.body.prompt;
+
+        // Get this user's clothing inventory, including its colors.
+        const wardrobe = await db.any(
+            `SELECT ci.item_id, ci.name, ci.category, ci.item_type,
+                ci.style, ci.details,
+                (ci.image_data IS NOT NULL) AS has_image,
+                EXTRACT(EPOCH FROM ci.updated_at)::bigint AS version,
+                    COALESCE(
+                        ARRAY_AGG(c.color) FILTER (WHERE c.color IS NOT NULL),
+                        ARRAY[]::varchar[]
+                    ) AS colors
+             FROM clothing_items ci
+             LEFT JOIN clothing_item_colors c ON c.item_id = ci.item_id
+             WHERE ci.user_id = $1
+             GROUP BY ci.item_id
+             ORDER BY ci.created_at DESC, ci.item_id DESC`,
+            [req.session.user.user_id]
+        );
+
+        if (wardrobe.length === 0) {
+            return res.status(400).json({
+                error: 'Add some clothing items to your inventory before generating outfits.'
+            });
+        }
+
+        // Check the user's daily AI request limit.
+        const allowed = await recordAiRequest(
+            req.session.user.user_id,
+            'outfit-generation'
+        );
+
+        if (!allowed) {
+            return res.status(429).json({
+                error: 'You have reached your daily AI request limit. Please try again later.'
+            });
+        }
+
+        const generatedOutfits = await generateOutfits(ai, prompt, wardrobe);
+
+        const outfits = generatedOutfits.map(outfit => ({
+            ...outfit,
+            items: outfit.item_ids.map(itemId => {
+                const item = wardrobe.find(entry => entry.item_id === itemId);
+
+                return {
+                    item_id: item.item_id,
+                    name: item.name,
+                    imageUrl: item.has_image
+                        ? `/inventory/${item.item_id}/image?v=${item.version}`
+                        : null
+                };
+            })
+        }));
+
+        return res.json({ outfits });
+    } catch (error) {
+        console.log('AI outfit generation error:', error);
+
+        const status = error.status === 429 || error.status === 503
+            ? error.status
+            : 400;
+
+        return res.status(status).json({
+            error: status === 429
+                ? 'The AI service is receiving too many requests. Please try again later.'
+                : status === 503
+                    ? 'The AI service is temporarily unavailable. Please try again later.'
+                    : error.message || 'Could not generate outfit suggestions.'
+        });
+    }
+});
+
 app.get('/outfits/new', auth, async (req, res) => {
     try {
+        const requestedIds = Array.isArray(req.query.item_ids)
+            ? req.query.item_ids
+            : req.query.item_ids
+                ? [req.query.item_ids]
+                : [];
+
+        const selectedIds = requestedIds
+            .map(parseOutfitId)
+            .filter(Boolean);
+
+        const fields = {
+            name: typeof req.query.name === 'string' ? req.query.name.slice(0, 100) : '',
+            description: typeof req.query.description === 'string'
+                ? req.query.description.slice(0, 2000)
+                : ''
+        };
+
         res.render('pages/outfit-form', {
-            ...(await outfitFormView(req.session.user.user_id)),
+            ...(await outfitFormView(req.session.user.user_id, fields, selectedIds)),
             pageTitle: 'Build an Outfit',
             formAction: '/outfits',
             submitLabel: 'Save Outfit',
@@ -858,7 +960,7 @@ app.get('/outfits/new', auth, async (req, res) => {
             error: true
         });
     }
-});
+}); 
 
 app.post('/outfits', auth, async (req, res) => {
     const fields = req.body || {};
