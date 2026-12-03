@@ -3,7 +3,7 @@ const { GoogleGenAI } = require('@google/genai');
 // Used when GEMINI_MODEL isn't set in .env. Any model with a free tier works;
 // check the daily limits for each at https://aistudio.google.com/rate-limit
 // (gemini-4-hydrogen was often overloaded when this was written)
-const DEFAULT_MODEL = 'gemini-3.6-flash';
+const DEFAULT_MODEL = 'gemini-3.5-flash';
 
 // Users wait while a request runs, so give up after one retry of at most 20 seconds
 // each, instead of the SDK's longer defaults (it retries when Gemini is overloaded)
