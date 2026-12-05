@@ -79,7 +79,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         image.className = 'img-fluid rounded';
                         image.style.width = '110px';
                         image.style.height = '110px';
-                        image.style.objectFit = 'cover';
+                        image.style.objectFit = 'contain';
+                        image.style.backgroundColor = 'white';
                         image.loading = 'lazy';
 
                         itemContainer.appendChild(image);

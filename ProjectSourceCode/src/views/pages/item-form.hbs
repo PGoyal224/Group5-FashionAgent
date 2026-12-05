@@ -15,10 +15,10 @@
                         <div class="mx-auto my-3 rounded border bg-secondary-subtle text-secondary d-flex align-items-center justify-content-center overflow-hidden" style="max-width: 240px; aspect-ratio: 1;">
                             {{#if item.has_image}}
                                 {{!-- when editing, start by showing the item's current photo --}}
-                                <img id="imagePreview" class="w-100 h-100 object-fit-cover" alt="Photo of {{item.name}}{{#if item.details}}, {{item.details}}{{/if}}" src="/inventory/{{item.item_id}}/image?v={{item.version}}">
+                                <img id="imagePreview" class="w-100 h-100 object-fit-contain bg-white" alt="Photo of {{item.name}}{{#if item.details}}, {{item.details}}{{/if}}" src="/inventory/{{item.item_id}}/image?v={{item.version}}">
                                 <span id="imagePlaceholder" hidden>No photo selected</span>
                             {{else}}
-                                <img id="imagePreview" class="w-100 h-100 object-fit-cover" alt="Preview of the selected photo" hidden>
+                                <img id="imagePreview" class="w-100 h-100 object-fit-contain bg-white" alt="Preview of the selected photo" hidden>
                                 <span id="imagePlaceholder">No photo selected</span>
                             {{/if}}
                         </div>

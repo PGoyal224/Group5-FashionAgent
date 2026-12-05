@@ -22,7 +22,7 @@
                         {{!-- photo with the Edit button overlaid in its top-left corner --}}
                         <div class="position-relative px-2 pt-3">
                             {{#if has_image}}
-                                <img src="/inventory/{{item_id}}/image?v={{version}}" class="d-block w-100 rounded object-fit-cover" style="aspect-ratio: 1;" alt="{{name}}{{#if details}}, {{details}}{{/if}}" loading="lazy">
+                                <img src="/inventory/{{item_id}}/image?v={{version}}" class="d-block w-100 rounded object-fit-contain bg-white" style="aspect-ratio: 1;" alt="{{name}}{{#if details}}, {{details}}{{/if}}" loading="lazy">
                             {{else}}
                                 <div class="rounded bg-secondary-subtle text-secondary d-flex align-items-center justify-content-center" style="aspect-ratio: 1;">
                                     No image
